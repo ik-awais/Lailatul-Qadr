@@ -112,13 +112,27 @@ class PrayerRepository {
   Future<void> configureManual({
     required Map<PrayerName, TimeOfDay> starts,
     required Map<PrayerName, TimeOfDay?> jamaat,
+    required TimeOfDay sunrise,
   }) async {
-    final batch = _database.db.batch();
     for (final prayer in PrayerName.values) {
-      final start = starts[prayer];
-      if (start == null) {
+      if (starts[prayer] == null) {
         throw ArgumentError('A start time is required for ${prayer.label}.');
       }
+    }
+
+    final fajr = starts[PrayerName.fajr]!;
+    final dhuhr = starts[PrayerName.dhuhr]!;
+    final fajrMinutes = fajr.hour * 60 + fajr.minute;
+    final sunriseMinutes = sunrise.hour * 60 + sunrise.minute;
+    final dhuhrMinutes = dhuhr.hour * 60 + dhuhr.minute;
+
+    if (fajrMinutes >= sunriseMinutes || sunriseMinutes >= dhuhrMinutes) {
+      throw ArgumentError('Sunrise must fall between Fajr and Dhuhr.');
+    }
+
+    final batch = _database.db.batch();
+    for (final prayer in PrayerName.values) {
+      final start = starts[prayer]!;
       final jamaatTime = jamaat[prayer];
       batch.insert('prayer_times', {
         'prayer_key': prayer.key,
@@ -129,7 +143,16 @@ class PrayerRepository {
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     }
     await batch.commit(noResult: true);
+    await _setSetting('manual_sunrise_minutes', sunriseMinutes.toString());
     await _setSetting('schedule_mode', 'manual');
+  }
+
+  Future<TimeOfDay?> loadManualSunriseTime() async {
+    final minutes = int.tryParse(
+      await _getSetting('manual_sunrise_minutes') ?? '',
+    );
+    if (minutes == null) return null;
+    return TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60);
   }
 
   Future<void> saveJamaatTimes(Map<PrayerName, TimeOfDay?> jamaat) async {
@@ -198,10 +221,15 @@ class PrayerRepository {
       final startMinutes = <String, int>{};
       for (final row in rows) {
         final minutes = row['start_minutes'] as int?;
-        if (minutes != null)
+        if (minutes != null) {
           startMinutes[row['prayer_key'] as String] = minutes;
+        }
       }
       if (startMinutes.length != PrayerName.values.length) return null;
+      final sunriseMinutes = int.tryParse(
+        await _getSetting('manual_sunrise_minutes') ?? '',
+      );
+      if (sunriseMinutes == null) return null;
       return PrayerName.values
           .map((prayer) {
             final start = atMinutes(date, startMinutes[prayer.key]!);
@@ -210,6 +238,9 @@ class PrayerRepository {
               prayer: prayer,
               start: start,
               jamaat: jamaat == null ? null : atMinutes(date, jamaat),
+              sunrise: prayer == PrayerName.fajr
+                  ? atMinutes(date, sunriseMinutes)
+                  : null,
             );
           })
           .toList(growable: false);
@@ -233,9 +264,38 @@ class PrayerRepository {
             prayer: entry.prayer,
             start: entry.start,
             jamaat: jamaat == null ? null : atMinutes(date, jamaat),
+            sunrise: entry.sunrise,
           );
         })
         .toList(growable: false);
+  }
+
+  Future<PrayerDisplayState?> displayPrayerState(DateTime now) async {
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterdayDate = today.subtract(const Duration(days: 1));
+    final tomorrowDate = today.add(const Duration(days: 1));
+
+    final yesterday = await scheduleFor(yesterdayDate);
+    final todaySchedule = await scheduleFor(today);
+    final tomorrow = await scheduleFor(tomorrowDate);
+
+    if (yesterday == null || todaySchedule == null || tomorrow == null) {
+      return null;
+    }
+
+    final completedByDate = <String, Set<String>>{
+      dateKey(yesterdayDate): await completedPrayerKeys(yesterdayDate),
+      dateKey(today): await completedPrayerKeys(today),
+      dateKey(tomorrowDate): await completedPrayerKeys(tomorrowDate),
+    };
+
+    return PrayerRules.resolveDisplayState(
+      now: now,
+      yesterday: yesterday,
+      today: todaySchedule,
+      tomorrow: tomorrow,
+      completedByDate: completedByDate,
+    );
   }
 
   Future<void> markCompleted(PrayerName prayer, DateTime date) async {

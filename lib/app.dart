@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'app_colors.dart';
 import 'navigation.dart';
 import 'screens/home_screen.dart';
+import 'screens/prayer_settings_screen.dart';
 import 'services/prayer_notification_service.dart';
 import 'services/prayer_repository.dart';
 
@@ -93,19 +94,12 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
-  int _selectedIndex = 0;
+  final _homeKey = GlobalKey<HomeScreenState>();
+  int _selectedIndex = 2;
 
   @override
   Widget build(BuildContext context) {
     final pages = [
-      HomeScreen(onChanged: () => setState(() {})),
-      const _PlaceholderPage(
-        icon: Icons.groups_2_rounded,
-        eyebrow: 'TOGETHER IN WORSHIP',
-        title: 'Your community',
-        description: 'The community will be optional. Your prayer records stay on this device unless you choose to share them.',
-        note: 'COMMUNITY FEATURES COME AFTER THE OFFLINE CORE',
-      ),
       const _PlaceholderPage(
         icon: Icons.auto_awesome_rounded,
         eyebrow: 'KNOWLEDGE WITH SOURCES',
@@ -114,12 +108,24 @@ class _MainShellState extends State<MainShell> {
         note: 'AI ASSISTANT COMES AFTER THE OFFLINE CORE',
       ),
       const _PlaceholderPage(
+        icon: Icons.groups_2_rounded,
+        eyebrow: 'TOGETHER IN WORSHIP',
+        title: 'Your community',
+        description: 'The community will be optional. Your prayer records stay on this device unless you choose to share them.',
+        note: 'COMMUNITY FEATURES COME AFTER THE OFFLINE CORE',
+      ),
+      HomeScreen(
+        key: _homeKey,
+        onOpenSettings: () => setState(() => _selectedIndex = 4),
+      ),
+      const _PlaceholderPage(
         icon: Icons.person_rounded,
         eyebrow: 'YOUR PERSONAL SPACE',
         title: 'Your journey',
-        description: 'Your prayer preferences and privacy controls will live here. No account is needed for daily prayer tracking.',
-        note: 'PROFILE AND PRIVACY SETTINGS',
+        description: 'Your community profile and personal preferences will live here. No account is needed for daily prayer tracking.',
+        note: 'PROFILE AND PRIVACY',
       ),
+      const PrayerSettingsScreen(),
     ];
 
     return Scaffold(
@@ -129,13 +135,15 @@ class _MainShellState extends State<MainShell> {
         indicatorColor: AppColors.purple.withValues(alpha: 0.18),
         height: 72,
         selectedIndex: _selectedIndex,
-        onDestinationSelected: (index) =>
-            setState(() => _selectedIndex = index),
+        onDestinationSelected: (index) {
+          setState(() => _selectedIndex = index);
+          if (index == 2) _homeKey.currentState?.refresh();
+        },
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.grid_view_rounded),
-            selectedIcon: Icon(Icons.grid_view_rounded),
-            label: 'Home',
+            icon: Icon(Icons.auto_awesome_outlined),
+            selectedIcon: Icon(Icons.auto_awesome),
+            label: 'Ask AI',
           ),
           NavigationDestination(
             icon: Icon(Icons.groups_2_outlined),
@@ -143,14 +151,19 @@ class _MainShellState extends State<MainShell> {
             label: 'Community',
           ),
           NavigationDestination(
-            icon: Icon(Icons.auto_awesome_outlined),
-            selectedIcon: Icon(Icons.auto_awesome),
-            label: 'Ask AI',
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home_rounded),
+            label: 'Home',
           ),
           NavigationDestination(
             icon: Icon(Icons.person_outline_rounded),
             selectedIcon: Icon(Icons.person_rounded),
             label: 'Profile',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings_rounded),
+            label: 'Settings',
           ),
         ],
       ),
@@ -250,7 +263,7 @@ class _BrandHeader extends StatelessWidget {
         ),
         const SizedBox(width: 11),
         const Text(
-          'LAILATUR QADR',
+          'Lailatul Qadr',
           style: TextStyle(
             color: AppColors.text,
             fontWeight: FontWeight.w800,

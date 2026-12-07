@@ -1,23 +1,24 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:misri_hijri/misri_hijri.dart';
 
 import '../app_colors.dart';
 import '../models/prayer.dart';
 import '../services/prayer_notification_service.dart';
+import '../services/prayer_rules.dart';
 import '../services/prayer_repository.dart';
 import '../widgets/prayer_tile.dart';
-import 'prayer_settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.onChanged});
-  final VoidCallback onChanged;
+  const HomeScreen({super.key, required this.onOpenSettings});
+  final VoidCallback onOpenSettings;
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  State<HomeScreen> createState() => HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class HomeScreenState extends State<HomeScreen> {
   final _repository = PrayerRepository.instance;
   Timer? _clock;
   bool _loading = true;
@@ -25,15 +26,32 @@ class _HomeScreenState extends State<HomeScreen> {
   Set<String> _completed = <String>{};
   int _streak = 0;
   int _longestStreak = 0;
-  DateTime? _nextPrayerTime;
-  PrayerName? _nextPrayer;
+  PrayerDisplayState? _displayState;
+  DateTime? _countdownTarget;
   bool _remindersEnabled = false;
+  bool _refreshing = false;
+  String? _loadedDate;
+
+  Future<void> refresh() => _load();
 
   @override
   void initState() {
     super.initState();
     _load();
-    _clock = Timer.periodic(const Duration(seconds: 30), (_) => _load());
+    _clock = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || _refreshing) return;
+
+      final now = DateTime.now();
+      final dateChanged = _loadedDate != dateKey(now);
+      final prayerTimeReached =
+          _countdownTarget != null && !now.isBefore(_countdownTarget!);
+
+      if (dateChanged || prayerTimeReached) {
+        _load();
+      } else {
+        setState(() {});
+      }
+    });
   }
 
   @override
@@ -43,65 +61,51 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _load() async {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final schedule = await _repository.scheduleFor(today);
-    final completed = await _repository.completedPrayerKeys(today);
-    final streak = await _repository.currentStreak(now: now);
-    final longest = await _repository.longestStreak();
-    final reminders = await _repository.remindersEnabled;
+    if (_refreshing) return;
+    _refreshing = true;
 
-    DateTime? nextTime;
-    PrayerName? nextPrayer;
-    if (schedule != null) {
-      for (final entry in schedule) {
-        if (entry.start.isAfter(now)) {
-          nextTime = entry.start;
-          nextPrayer = entry.prayer;
-          break;
-        }
-      }
-      if (nextTime == null) {
-        final tomorrow = await _repository.scheduleFor(
-          today.add(const Duration(days: 1)),
-        );
-        if (tomorrow != null && tomorrow.isNotEmpty) {
-          nextTime = tomorrow.first.start;
-          nextPrayer = tomorrow.first.prayer;
-        }
-      }
+    try {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final schedule = await _repository.scheduleFor(today);
+      final completed = await _repository.completedPrayerKeys(today);
+      final displayState = await _repository.displayPrayerState(now);
+      final streak = await _repository.currentStreak(now: now);
+      final longest = await _repository.longestStreak();
+      final reminders = await _repository.remindersEnabled;
+
+      if (!mounted) return;
+
+      setState(() {
+        _schedule = schedule;
+        _completed = completed;
+        _streak = streak;
+        _longestStreak = longest;
+        _displayState = displayState;
+        _countdownTarget = displayState?.countdownTarget;
+        _remindersEnabled = reminders;
+        _loading = false;
+      });
+
+      _loadedDate = dateKey(today);
+    } finally {
+      _refreshing = false;
     }
-
-    if (!mounted) return;
-    setState(() {
-      _schedule = schedule;
-      _completed = completed;
-      _streak = streak;
-      _longestStreak = longest;
-      _nextPrayerTime = nextTime;
-      _nextPrayer = nextPrayer;
-      _remindersEnabled = reminders;
-      _loading = false;
-    });
   }
 
-  Future<void> _openSettings() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const PrayerSettingsScreen()),
-    );
-    await _load();
-    widget.onChanged();
-  }
+  void _openSettings() => widget.onOpenSettings();
 
-  Future<void> _markPrayer(PrayerName prayer) async {
-    final today = DateTime.now();
-    final completed = _completed.contains(prayer.key);
+  Future<void> _markPrayer(PrayerName prayer, {DateTime? prayerDate}) async {
+    final date = prayerDate ?? DateTime.now();
+    final completed = await _repository.isPrayerCompleted(prayer, date);
+
     if (completed) {
-      await _repository.unmarkCompleted(prayer, today);
+      await _repository.unmarkCompleted(prayer, date);
     } else {
-      await _repository.markCompleted(prayer, today);
+      await _repository.markCompleted(prayer, date);
       await PrayerNotificationService.instance.cancelSnooze(prayer);
     }
+
     if (await _repository.remindersEnabled) {
       await PrayerNotificationService.instance.schedulePrayerReminders(
         scheduleForDate: _repository.scheduleFor,
@@ -110,39 +114,151 @@ class _HomeScreenState extends State<HomeScreen> {
         vibration: await _repository.vibrationEnabled,
       );
     }
+
     await _load();
   }
 
-  String _dateLabel() {
-    const weekdays = [
-      'MONDAY',
-      'TUESDAY',
-      'WEDNESDAY',
-      'THURSDAY',
-      'FRIDAY',
-      'SATURDAY',
-      'SUNDAY',
+  Widget _dateCard() {
+    const weekdays = ['پیر', 'منگل', 'بدھ', 'جمعرات', 'جمعہ', 'ہفتہ', 'اتوار'];
+    const englishMonths = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
     ];
     const months = [
-      'JANUARY',
-      'FEBRUARY',
-      'MARCH',
-      'APRIL',
-      'MAY',
-      'JUNE',
-      'JULY',
-      'AUGUST',
-      'SEPTEMBER',
-      'OCTOBER',
-      'NOVEMBER',
-      'DECEMBER',
+      'جنوری',
+      'فروری',
+      'مارچ',
+      'اپریل',
+      'مئی',
+      'جون',
+      'جولائی',
+      'اگست',
+      'ستمبر',
+      'اکتوبر',
+      'نومبر',
+      'دسمبر',
     ];
+    const hijriMonths = {
+      1: 'محرم',
+      2: 'صفر',
+      3: 'ربیع الاول',
+      4: 'ربیع الثانی',
+      5: 'جمادی الاول',
+      6: 'جمادی الثانی',
+      7: 'رجب',
+      8: 'شعبان',
+      9: 'رمضان',
+      10: 'شوال',
+      11: 'ذوالقعدہ',
+      12: 'ذوالحجہ',
+    };
+    const digits = '۰۱۲۳۴۵۶۷۸۹';
+
+    String urduNumber(int number) => number
+        .toString()
+        .split('')
+        .map((digit) => digits[int.parse(digit)])
+        .join();
+
     final now = DateTime.now();
-    return '${weekdays[now.weekday - 1]}  ·  ${now.day} ${months[now.month - 1]}';
+    final hijri = UmmAlQuraCalendar.fromDate(now);
+    '${weekdays[now.weekday - 1]}، ${now.day} ${months[now.month - 1]} ${now.year}';
+    final islamic =
+        '${urduNumber(hijri.day)} ${hijriMonths[hijri.month]} ${urduNumber(hijri.year)} ھ';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 19),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'GREGORIAN',
+                  style: TextStyle(
+                    color: AppColors.muted,
+                    fontSize: 8,
+                    letterSpacing: 1.2,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  '${now.day} ${englishMonths[now.month - 1]} ${now.year}',
+                  style: const TextStyle(
+                    color: AppColors.text,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  const [
+                    'Monday',
+                    'Tuesday',
+                    'Wednesday',
+                    'Thursday',
+                    'Friday',
+                    'Saturday',
+                    'Sunday',
+                  ][now.weekday - 1],
+                  style: const TextStyle(color: AppColors.muted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          Container(width: 1, height: 54, color: AppColors.border),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                const Text(
+                  'اسلامی تاریخ',
+                  style: TextStyle(
+                    color: AppColors.muted,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  islamic,
+                  textDirection: TextDirection.rtl,
+                  style: const TextStyle(
+                    color: AppColors.text,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  weekdays[now.weekday - 1],
+                  style: const TextStyle(color: AppColors.muted, fontSize: 10),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   String _countdown() {
-    final next = _nextPrayerTime;
+    final next = _countdownTarget;
     if (next == null) return '--:--:--';
     var seconds = next.difference(DateTime.now()).inSeconds;
     if (seconds < 0) seconds = 0;
@@ -171,20 +287,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
                     sliver: SliverList(
                       delegate: SliverChildListDelegate([
-                        _TopBar(onSettings: _openSettings),
-                        const SizedBox(height: 28),
-                        Text(
-                          _dateLabel(),
-                          style: const TextStyle(
-                            color: AppColors.muted,
-                            fontSize: 10,
-                            letterSpacing: 1.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 9),
+                        const SizedBox(height: 4),
+                        _dateCard(),
+                        const SizedBox(height: 16),
                         const Text(
-                          'Assalamu Alaikum,',
+                          'Assalamu Alaikum',
                           style: TextStyle(
                             color: AppColors.text,
                             fontSize: 26,
@@ -205,9 +312,10 @@ class _HomeScreenState extends State<HomeScreen> {
                           _SetupCard(onTap: _openSettings)
                         else
                           _NextPrayerCard(
-                            prayer: _nextPrayer,
-                            time: _nextPrayerTime,
+                            prayer: _displayState?.entry.prayer,
+                            time: _displayState?.entry.start,
                             countdown: _countdown(),
+                            isCurrent: _displayState?.isCurrent ?? false,
                           ),
                         const SizedBox(height: 26),
                         _SectionHeading(
@@ -226,7 +334,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                 isComplete: _completed.contains(
                                   entry.prayer.key,
                                 ),
-                                onTap: () => _markPrayer(entry.prayer),
+                                onTap: () => _markPrayer(
+                                  entry.prayer,
+                                  prayerDate: DateTime.now(),
+                                ),
                               ),
                             ),
                           ),
@@ -262,35 +373,33 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-class _TopBar extends StatelessWidget {
-  const _TopBar({required this.onSettings});
-  final VoidCallback onSettings;
+class _BrandIdentity extends StatelessWidget {
+  const _BrandIdentity();
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: [
         ClipRRect(
-          borderRadius: BorderRadius.circular(13),
+          borderRadius: BorderRadius.circular(10),
           child: Image.asset(
             'assets/brand/lailatur_qadr_logo.png',
-            width: 45,
-            height: 45,
+            width: 38,
+            height: 38,
             fit: BoxFit.cover,
           ),
         ),
-        const SizedBox(width: 11),
+        const SizedBox(width: 10),
         const Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'LAILATUR QADR',
+                'Lailatul Qadr',
                 style: TextStyle(
                   color: AppColors.text,
-                  fontWeight: FontWeight.w800,
                   fontSize: 13,
-                  letterSpacing: 1.25,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
               SizedBox(height: 2),
@@ -300,15 +409,6 @@ class _TopBar extends StatelessWidget {
               ),
             ],
           ),
-        ),
-        IconButton(
-          onPressed: onSettings,
-          tooltip: 'Prayer settings',
-          style: IconButton.styleFrom(
-            backgroundColor: AppColors.surface,
-            foregroundColor: AppColors.purpleLight,
-          ),
-          icon: const Icon(Icons.tune_rounded, size: 21),
         ),
       ],
     );
@@ -335,8 +435,10 @@ class _SetupCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          const _BrandIdentity(),
+          const SizedBox(height: 18),
           const Icon(Icons.explore_rounded, color: AppColors.purpleLight),
-          const SizedBox(height: 15),
+          const SizedBox(height: 12),
           const Text(
             'Set your local prayer schedule',
             style: TextStyle(
@@ -378,17 +480,19 @@ class _NextPrayerCard extends StatelessWidget {
     required this.prayer,
     required this.time,
     required this.countdown,
+    required this.isCurrent,
   });
   final PrayerName? prayer;
   final DateTime? time;
   final String countdown;
+  final bool isCurrent;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(25),
+        borderRadius: BorderRadius.circular(22),
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -406,12 +510,14 @@ class _NextPrayerCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          const _BrandIdentity(),
+          const SizedBox(height: 16),
+          Row(
             children: [
               Icon(Icons.circle, color: AppColors.mint, size: 8),
               SizedBox(width: 8),
               Text(
-                'NEXT PRAYER',
+                isCurrent ? 'CURRENT PRAYER' : 'UPCOMING PRAYER',
                 style: TextStyle(
                   color: AppColors.purpleLight,
                   fontSize: 10,
@@ -435,13 +541,27 @@ class _NextPrayerCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        prayer!.label,
-                        style: const TextStyle(
-                          color: AppColors.text,
-                          fontSize: 29,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.6,
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 300),
+                        transitionBuilder: (child, animation) => FadeTransition(
+                          opacity: animation,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0, 0.12),
+                              end: Offset.zero,
+                            ).animate(animation),
+                            child: child,
+                          ),
+                        ),
+                        child: Text(
+                          prayer!.label,
+                          key: ValueKey(prayer!.key),
+                          style: const TextStyle(
+                            color: AppColors.text,
+                            fontSize: 29,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.6,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -459,8 +579,8 @@ class _NextPrayerCard extends StatelessWidget {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    const Text(
-                      'TIME REMAINING',
+                    Text(
+                      isCurrent ? 'TIME LEFT' : 'STARTS IN',
                       style: TextStyle(
                         color: AppColors.muted,
                         fontSize: 8,
@@ -468,12 +588,18 @@ class _NextPrayerCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      countdown,
-                      style: const TextStyle(
-                        color: AppColors.text,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      transitionBuilder: (child, animation) =>
+                          FadeTransition(opacity: animation, child: child),
+                      child: Text(
+                        countdown,
+                        key: ValueKey(countdown),
+                        style: const TextStyle(
+                          color: AppColors.text,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ],

@@ -22,7 +22,7 @@ class PrayerNotificationService {
   static final PrayerNotificationService instance =
       PrayerNotificationService._();
 
-  static const _channelId = 'lq_prayer_alerts_v1';
+  static const _channelId = 'lq_prayer_alerts_v3';
   static const _channelName = 'Prayer reminders';
   static const _channelDescription =
       'Gentle reminders when each daily prayer time begins.';
@@ -139,7 +139,12 @@ class PrayerNotificationService {
           '${entry.prayer.label} prayer time',
           'It is time for ${entry.prayer.label}. Take a peaceful moment for Salah.',
           tz.TZDateTime.from(entry.start, tz.local),
-          _details(sound: sound, vibration: vibration),
+          _details(
+            sound: sound,
+            vibration: vibration,
+            prayer: entry.prayer,
+            fullScreen: false,
+          ),
           androidScheduleMode: mode,
           payload: payload,
         );
@@ -160,7 +165,12 @@ class PrayerNotificationService {
       '${prayer.label} prayer reminder',
       'A gentle reminder to return to your Salah.',
       tz.TZDateTime.from(remindAt, tz.local),
-      _details(sound: sound, vibration: vibration),
+      _details(
+        sound: sound,
+        vibration: vibration,
+        prayer: prayer,
+        fullScreen: false,
+      ),
       androidScheduleMode: exact
           ? AndroidScheduleMode.exactAllowWhileIdle
           : AndroidScheduleMode.inexactAllowWhileIdle,
@@ -176,8 +186,40 @@ class PrayerNotificationService {
       999999,
       'Lailatur Qadr reminders are ready',
       'This is a test of your prayer reminder settings.',
-      _details(sound: sound, vibration: vibration, fullScreen: false),
+      _details(
+        sound: sound,
+        vibration: vibration,
+        prayer: PrayerName.fajr,
+        fullScreen: false,
+      ),
       payload: null,
+    );
+  }
+
+  Future<void> scheduleTestNotification({
+    required bool sound,
+    required bool vibration,
+  }) async {
+    await _plugin.cancel(999998);
+
+    final exact = await canScheduleExactAlarms();
+    final scheduledAt = tz.TZDateTime.now(tz.local)
+        .add(const Duration(minutes: 1));
+
+    await _plugin.zonedSchedule(
+      999998,
+      'Scheduled notification test',
+      'Android delivered this scheduled test.',
+      scheduledAt,
+      _details(
+        sound: sound,
+        vibration: vibration,
+        prayer: PrayerName.fajr,
+        fullScreen: false,
+      ),
+      androidScheduleMode: exact
+          ? AndroidScheduleMode.exactAllowWhileIdle
+          : AndroidScheduleMode.inexactAllowWhileIdle,
     );
   }
 
@@ -192,19 +234,22 @@ class PrayerNotificationService {
   NotificationDetails _details({
     required bool sound,
     required bool vibration,
+    required PrayerName prayer,
     bool fullScreen = true,
   }) {
     return NotificationDetails(
       android: AndroidNotificationDetails(
-        '${_channelId}_${sound ? 'sound' : 'silent'}_${vibration ? 'vibrate' : 'still'}',
+        '${_channelId}_${prayer.key}_${sound ? 'sound' : 'silent'}_${vibration ? 'vibrate' : 'still'}',
         _channelName,
         channelDescription: _channelDescription,
         importance: Importance.max,
         priority: Priority.max,
         category: AndroidNotificationCategory.alarm,
+        audioAttributesUsage: AudioAttributesUsage.alarm,
         visibility: NotificationVisibility.public,
         fullScreenIntent: fullScreen,
         playSound: sound,
+        sound: sound ? RawResourceAndroidNotificationSound(prayer.key) : null,
         enableVibration: vibration,
         vibrationPattern: vibration
             ? Int64List.fromList([0, 280, 180, 280])

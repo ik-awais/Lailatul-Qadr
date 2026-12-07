@@ -40,11 +40,13 @@ class PrayerScheduleEntry {
     required this.prayer,
     required this.start,
     this.jamaat,
+    this.sunrise,
   });
 
   final PrayerName prayer;
   final DateTime start;
   final DateTime? jamaat;
+  final DateTime? sunrise;
 }
 
 String dateKey(DateTime date) =>

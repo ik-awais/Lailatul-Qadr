@@ -26,6 +26,7 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
   String? _locationSummary;
   final Map<PrayerName, TimeOfDay?> _startTimes = {};
   final Map<PrayerName, TimeOfDay?> _jamaatTimes = {};
+  TimeOfDay? _sunriseTime;
 
   @override
   void initState() {
@@ -37,6 +38,7 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
     final manual = await _repository.usesManualTimings;
     final preferences = await _repository.calculationPreferences;
     final starts = await _repository.loadManualStartTimes();
+    final sunrise = await _repository.loadManualSunriseTime();
     final jamaat = await _repository.loadJamaatTimes();
     final schedule = await _repository.scheduleFor(DateTime.now());
     final reminders = await _repository.remindersEnabled;
@@ -51,6 +53,7 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
       _reminders = reminders;
       _sound = sound;
       _vibration = vibration;
+      _sunriseTime = sunrise;
       for (final prayer in PrayerName.values) {
         final existing = starts[prayer];
         PrayerScheduleEntry? entry;
@@ -123,9 +126,32 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
     });
   }
 
+  Future<void> _pickSunrise() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: _sunriseTime ?? const TimeOfDay(hour: 6, minute: 0),
+      helpText: 'Sunrise time · Fajr ends',
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _sunriseTime = picked);
+  }
+
   Future<void> _saveManual() async {
     if (PrayerName.values.any((prayer) => _startTimes[prayer] == null)) {
       _message('Set a start time for all five prayers first.');
+      return;
+    }
+    if (_sunriseTime == null) {
+      _message('Set the sunrise time first.');
+      return;
+    }
+
+    int minutes(TimeOfDay time) => time.hour * 60 + time.minute;
+    final fajr = minutes(_startTimes[PrayerName.fajr]!);
+    final sunrise = minutes(_sunriseTime!);
+    final dhuhr = minutes(_startTimes[PrayerName.dhuhr]!);
+    if (fajr >= sunrise || sunrise >= dhuhr) {
+      _message('Sunrise must be after Fajr and before Dhuhr.');
       return;
     }
     setState(() => _saving = true);
@@ -135,6 +161,7 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
           for (final prayer in PrayerName.values) prayer: _startTimes[prayer]!,
         },
         jamaat: _jamaatTimes,
+        sunrise: _sunriseTime!,
       );
       await _syncRemindersIfEnabled();
       if (!mounted) return;
@@ -236,6 +263,14 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
     );
   }
 
+  Future<void> _scheduleTestReminder() async {
+    await PrayerNotificationService.instance.scheduleTestNotification(
+      sound: _sound,
+      vibration: _vibration,
+    );
+    _message('Scheduled test for one minute from now.');
+  }
+
   void _message(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -316,8 +351,8 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
             if (_manual) ...[
               const _Heading('DAILY PRAYER START TIMES'),
               const SizedBox(height: 8),
-              ...PrayerName.values.map(
-                (prayer) => Padding(
+              for (final prayer in PrayerName.values) ...[
+                Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: _TimeSettingTile(
                     prayer: prayer,
@@ -326,7 +361,19 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
                     onTap: () => _pickTime(prayer, jamaat: false),
                   ),
                 ),
-              ),
+                if (prayer == PrayerName.fajr)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: _TimeSettingTile(
+                      prayer: prayer,
+                      title: 'Sunrise',
+                      icon: Icons.wb_sunny_outlined,
+                      value: _sunriseTime,
+                      label: 'Fajr ends',
+                      onTap: _pickSunrise,
+                    ),
+                  ),
+              ],
               FilledButton.icon(
                 onPressed: _saving ? null : _saveManual,
                 icon: const Icon(Icons.save_rounded),
@@ -414,6 +461,12 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
               onPressed: _testReminder,
               icon: const Icon(Icons.notifications_active_outlined),
               label: const Text('Send a test reminder'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _scheduleTestReminder,
+              icon: const Icon(Icons.schedule),
+              label: const Text('Schedule test in 1 minute'),
             ),
             const SizedBox(height: 12),
             const Text(
@@ -605,9 +658,13 @@ class _TimeSettingTile extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.onClear,
+    this.title,
+    this.icon,
   });
   final PrayerName prayer;
   final TimeOfDay? value;
+  final String? title;
+  final IconData? icon;
   final String label;
   final VoidCallback onTap;
   final VoidCallback? onClear;
@@ -628,14 +685,14 @@ class _TimeSettingTile extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Icon(prayer.icon, color: AppColors.purpleLight, size: 18),
+              Icon(icon ?? prayer.icon, color: AppColors.purpleLight, size: 18),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      prayer.label,
+                      title ?? prayer.label,
                       style: const TextStyle(
                         color: AppColors.text,
                         fontWeight: FontWeight.w700,

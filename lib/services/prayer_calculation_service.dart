@@ -18,6 +18,7 @@ class PrayerCalculationService {
       'egyptian' => adhan.CalculationMethodParameters.egyptian(),
       _ => adhan.CalculationMethodParameters.karachi(),
     };
+
     parameters.madhab = madhab == 'shafi'
         ? adhan.Madhab.shafi
         : adhan.Madhab.hanafi;
@@ -32,7 +33,11 @@ class PrayerCalculationService {
     DateTime local(DateTime time) => time.toLocal();
 
     return [
-      PrayerScheduleEntry(prayer: PrayerName.fajr, start: local(times.fajr)),
+      PrayerScheduleEntry(
+        prayer: PrayerName.fajr,
+        start: local(times.fajr),
+        sunrise: local(times.sunrise),
+      ),
       PrayerScheduleEntry(prayer: PrayerName.dhuhr, start: local(times.dhuhr)),
       PrayerScheduleEntry(prayer: PrayerName.asr, start: local(times.asr)),
       PrayerScheduleEntry(
