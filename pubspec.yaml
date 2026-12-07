@@ -1,7 +1,7 @@
 name: lailaturqadr
-description: An original Islamic worship and prayer companion.
+description: A private, offline-first Islamic worship and prayer companion.
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.0+2
 
 environment:
   sdk: ^3.14.2
@@ -9,11 +9,27 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  adhan_dart: ^2.0.2
+  flutter_local_notifications: ^19.5.0
+  flutter_timezone: ^5.1.1
+  geolocator: ^14.0.2
+  sqflite: ^2.4.6
+  timezone: ^0.10.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/brand/lailatur_qadr_logo.png
+
+flutter_launcher_icons:
+  android: true
+  image_path: assets/brand/lailatur_qadr_logo.png
+  adaptive_icon_background: '#080617'
+  adaptive_icon_foreground: assets/brand/lailatur_qadr_logo.png
+  min_sdk_android: 21

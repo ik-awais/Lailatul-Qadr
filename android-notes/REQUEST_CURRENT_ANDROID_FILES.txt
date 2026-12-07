@@ -1,0 +1,7 @@
+Before merging Android-native changes, run:
+
+sed -n '1,240p' android/app/src/main/AndroidManifest.xml
+sed -n '1,260p' android/app/build.gradle.kts
+sed -n '1,180p' android/settings.gradle.kts
+
+Share all three outputs so the notification permissions, alarm receivers, fullscreen activity flags and core-library desugaring can be merged without overwriting the current Flutter/Gradle project configuration.
