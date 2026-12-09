@@ -32,7 +32,14 @@ class _PrayerAlertScreenState extends State<PrayerAlertScreen> {
   @override
   void initState() {
     super.initState();
+    PrayerNotificationService.instance.setSalahModeActive(true);
     _loadSnoozeAvailability();
+  }
+
+  @override
+  void dispose() {
+    PrayerNotificationService.instance.setSalahModeActive(false);
+    super.dispose();
   }
 
   Future<void> _loadSnoozeAvailability() async {

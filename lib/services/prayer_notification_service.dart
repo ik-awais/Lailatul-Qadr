@@ -25,7 +25,7 @@ class PrayerNotificationService {
   static final PrayerNotificationService instance =
       PrayerNotificationService._();
 
-  static const _channelId = 'lq_prayer_alerts_v3';
+  static const _channelId = 'lq_prayer_alerts_v4';
   static const _channelName = 'Prayer reminders';
   static const _channelDescription =
       'Gentle reminders when each daily prayer time begins.';
@@ -80,6 +80,13 @@ class PrayerNotificationService {
   Future<void> _cancelFocusAlarm(int id) async {
     if (!supportsPrayerFocus) return;
     await _focusChannel.invokeMethod<void>('cancelFocusAlarm', {'id': id});
+  }
+
+  Future<void> setSalahModeActive(bool active) async {
+    if (!supportsPrayerFocus) return;
+    await _focusChannel.invokeMethod<void>('setSalahModeActive', {
+      'active': active,
+    });
   }
 
   Future<void> deactivatePrayerFocus() async {
@@ -268,10 +275,11 @@ class PrayerNotificationService {
             "Hayya 'alas-Salah. Hayya 'alal-Falah. It is time for Jamaat.",
             tz.TZDateTime.from(jamaat, tz.local),
             _details(
-              sound: sound,
-              vibration: vibration,
+              sound: false,
+              vibration: true,
               prayer: entry.prayer,
               fullScreen: true,
+              ongoing: true,
             ),
             androidScheduleMode: mode,
             payload: 'jamaat|${entry.prayer.key}|$payloadDate',
@@ -313,10 +321,11 @@ class PrayerNotificationService {
       'Your snoozed Jamaat reminder is due.',
       tz.TZDateTime.from(remindAt, tz.local),
       _details(
-        sound: sound,
-        vibration: vibration,
+        sound: false,
+        vibration: true,
         prayer: prayer,
         fullScreen: true,
+        ongoing: true,
       ),
       androidScheduleMode: exact
           ? AndroidScheduleMode.exactAllowWhileIdle
@@ -403,6 +412,7 @@ class PrayerNotificationService {
     required bool vibration,
     required PrayerName prayer,
     bool fullScreen = true,
+    bool ongoing = false,
   }) {
     return NotificationDetails(
       android: AndroidNotificationDetails(
@@ -421,8 +431,8 @@ class PrayerNotificationService {
         vibrationPattern: vibration
             ? Int64List.fromList([0, 280, 180, 280])
             : null,
-        autoCancel: true,
-        ongoing: false,
+        autoCancel: !ongoing,
+        ongoing: ongoing,
         channelShowBadge: false,
       ),
     );
