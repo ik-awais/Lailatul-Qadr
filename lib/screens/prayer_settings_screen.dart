@@ -13,7 +13,8 @@ class PrayerSettingsScreen extends StatefulWidget {
   State<PrayerSettingsScreen> createState() => _PrayerSettingsScreenState();
 }
 
-class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
+class _PrayerSettingsScreenState extends State<PrayerSettingsScreen>
+    with WidgetsBindingObserver {
   final _repository = PrayerRepository.instance;
   bool _loading = true;
   bool _saving = false;
@@ -21,6 +22,8 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
   bool _reminders = false;
   bool _sound = true;
   bool _vibration = true;
+  bool _prayerFocus = false;
+  bool _prayerFocusAccess = false;
   String _method = 'karachi';
   String _madhab = 'hanafi';
   String? _locationSummary;
@@ -31,7 +34,21 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshPrayerFocusAccess();
+    }
   }
 
   Future<void> _load() async {
@@ -44,6 +61,13 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
     final reminders = await _repository.remindersEnabled;
     final sound = await _repository.soundEnabled;
     final vibration = await _repository.vibrationEnabled;
+    final savedPrayerFocus = await _repository.prayerFocusEnabled;
+    final prayerFocusAccess = await PrayerNotificationService.instance
+        .hasPrayerFocusAccess();
+    if (savedPrayerFocus && !prayerFocusAccess) {
+      await _repository.savePrayerFocusEnabled(false);
+      await PrayerNotificationService.instance.cancelAllPrayerFocusAlarms();
+    }
 
     if (!mounted) return;
     setState(() {
@@ -53,6 +77,8 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
       _reminders = reminders;
       _sound = sound;
       _vibration = vibration;
+      _prayerFocusAccess = prayerFocusAccess;
+      _prayerFocus = savedPrayerFocus && prayerFocusAccess;
       _sunriseTime = sunrise;
       for (final prayer in PrayerName.values) {
         final existing = starts[prayer];
@@ -187,6 +213,61 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
     }
   }
 
+  Future<void> _refreshPrayerFocusAccess() async {
+    if (!PrayerNotificationService.supportsPrayerFocus) return;
+
+    final access = await PrayerNotificationService.instance
+        .hasPrayerFocusAccess();
+    final saved = await _repository.prayerFocusEnabled;
+
+    if (!access && saved) {
+      await _repository.savePrayerFocusEnabled(false);
+      await PrayerNotificationService.instance.cancelAllPrayerFocusAlarms();
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _prayerFocusAccess = access;
+      _prayerFocus = access && saved;
+    });
+  }
+
+  Future<void> _setPrayerFocus(bool enabled) async {
+    final service = PrayerNotificationService.instance;
+
+    try {
+      if (enabled && !await service.hasPrayerFocusAccess()) {
+        await service.requestPrayerFocusAccess();
+        _message(
+          'Grant Notification Policy Access, return here, then enable Prayer Focus again.',
+        );
+        return;
+      }
+
+      await _repository.savePrayerFocusEnabled(enabled);
+
+      if (!enabled) {
+        await service.cancelAllPrayerFocusAlarms();
+      }
+
+      if (_reminders) await _syncRemindersIfEnabled();
+
+      if (!mounted) return;
+      setState(() {
+        _prayerFocus = enabled;
+        _prayerFocusAccess = enabled || _prayerFocusAccess;
+      });
+
+      _message(
+        enabled
+            ? 'Prayer Focus enabled. Alarms-only DND will activate at prayer time.'
+            : 'Prayer Focus disabled.',
+      );
+    } catch (error) {
+      _message('Could not update Prayer Focus: $error');
+    }
+  }
+
   Future<void> _syncRemindersIfEnabled() async {
     if (!_reminders) return;
     await PrayerNotificationService.instance.schedulePrayerReminders(
@@ -194,6 +275,7 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
       isPrayerCompleted: _repository.isPrayerCompleted,
       sound: _sound,
       vibration: _vibration,
+      prayerFocus: await _repository.prayerFocusEnabled,
     );
   }
 
@@ -232,6 +314,7 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
         isPrayerCompleted: _repository.isPrayerCompleted,
         sound: _sound,
         vibration: _vibration,
+        prayerFocus: await _repository.prayerFocusEnabled,
       );
       if (!mounted) return;
       setState(() => _reminders = true);
@@ -423,6 +506,27 @@ class _PrayerSettingsScreenState extends State<PrayerSettingsScreen> {
               ),
               onChanged: _saving ? null : _setReminders,
             ),
+            if (PrayerNotificationService.supportsPrayerFocus)
+              SwitchListTile.adaptive(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                value: _prayerFocus,
+                activeTrackColor: AppColors.mint,
+                title: const Text(
+                  'Prayer Focus (DND)',
+                  style: TextStyle(
+                    color: AppColors.text,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+                subtitle: Text(
+                  _prayerFocusAccess
+                      ? 'Allow alarms only during prayer reminders.'
+                      : 'Requires Notification Policy Access. Tap to grant it.',
+                  style: const TextStyle(color: AppColors.muted, fontSize: 10),
+                ),
+                onChanged: _saving ? null : _setPrayerFocus,
+              ),
             SwitchListTile.adaptive(
               contentPadding: const EdgeInsets.symmetric(horizontal: 4),
               value: _sound,

@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
@@ -33,6 +36,62 @@ class PrayerNotificationService {
   void Function(String? payload)? _onNotificationTap;
   bool _initialized = false;
 
+  static const MethodChannel _focusChannel = MethodChannel(
+    'com.awais.lailaturqadr/prayer_focus',
+  );
+
+  static bool get supportsPrayerFocus =>
+      defaultTargetPlatform == TargetPlatform.android;
+
+  Future<bool> hasPrayerFocusAccess() async {
+    if (!supportsPrayerFocus) return false;
+    try {
+      return await _focusChannel.invokeMethod<bool>('isDndAccessGranted') ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<void> requestPrayerFocusAccess() async {
+    if (supportsPrayerFocus) {
+      await _focusChannel.invokeMethod<void>('requestDndAccess');
+    }
+  }
+
+  Future<void> _scheduleFocusAlarm(int id, DateTime at) async {
+    if (!supportsPrayerFocus) return;
+    await _focusChannel.invokeMethod<void>('scheduleFocusAlarm', {
+      'id': id,
+      'atMillis': at.millisecondsSinceEpoch,
+    });
+  }
+
+  Future<void> _scheduleFocusEnd(int id, DateTime at) async {
+    if (!supportsPrayerFocus) return;
+    await _focusChannel.invokeMethod<void>('scheduleFocusEnd', {
+      'id': id,
+      'atMillis': at.millisecondsSinceEpoch,
+    });
+  }
+
+  Future<void> _cancelFocusAlarm(int id) async {
+    if (!supportsPrayerFocus) return;
+    await _focusChannel.invokeMethod<void>('cancelFocusAlarm', {'id': id});
+  }
+
+  Future<void> deactivatePrayerFocus() async {
+    if (!supportsPrayerFocus) return;
+    await _focusChannel.invokeMethod<void>('deactivatePrayerFocus');
+  }
+
+  Future<void> cancelAllPrayerFocusAlarms() async {
+    if (!supportsPrayerFocus) return;
+    await _focusChannel.invokeMethod<void>('cancelAllFocusAlarms');
+  }
+
   Future<void> initialize({
     required void Function(String? payload) onNotificationTap,
   }) async {
@@ -44,7 +103,7 @@ class PrayerNotificationService {
     tz.setLocalLocation(tz.getLocation(localZone.identifier));
 
     const settings = InitializationSettings(
-      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      android: AndroidInitializationSettings('@drawable/ic_stat_prayer'),
     );
     await _plugin.initialize(
       settings,
@@ -109,6 +168,7 @@ class PrayerNotificationService {
     isPrayerCompleted,
     required bool sound,
     required bool vibration,
+    required bool prayerFocus,
     int daysAhead = 7,
   }) async {
     final now = DateTime.now();
@@ -123,31 +183,105 @@ class PrayerNotificationService {
         now.month,
         now.day,
       ).add(Duration(days: day));
+
       for (final prayer in PrayerName.values) {
-        await _plugin.cancel(_notificationId(date, prayer));
+        final startId = _notificationId(date, prayer);
+        final jamaatId = _jamaatNotificationId(date, prayer);
+
+        await _plugin.cancel(startId);
+        await _plugin.cancel(jamaatId);
+        await _cancelFocusAlarm(startId);
+        await _cancelFocusAlarm(jamaatId);
       }
-      final entries = await scheduleForDate(date);
-      if (entries == null) continue;
-      for (final entry in entries) {
+
+      final dayEntries = await scheduleForDate(date);
+      if (dayEntries == null) continue;
+
+      final entries = dayEntries.toList()
+        ..sort((a, b) => a.start.compareTo(b.start));
+
+      final tomorrowEntries = await scheduleForDate(
+        date.add(const Duration(days: 1)),
+      );
+      final tomorrow = tomorrowEntries == null
+          ? null
+          : (tomorrowEntries.toList()
+              ..sort((a, b) => a.start.compareTo(b.start)));
+
+      for (var i = 0; i < entries.length; i++) {
+        final entry = entries[i];
+
         if (await isPrayerCompleted(entry.prayer, date)) continue;
-        if (!entry.start.isAfter(now.add(const Duration(seconds: 20)))) {
-          continue;
+
+        DateTime? nextPrayerStart;
+        if (i + 1 < entries.length) {
+          nextPrayerStart = entries[i + 1].start;
+        } else if (tomorrow != null && tomorrow.isNotEmpty) {
+          nextPrayerStart = tomorrow.first.start;
         }
-        final payload = '${entry.prayer.key}|${dateKey(date)}';
-        await _plugin.zonedSchedule(
-          _notificationId(date, entry.prayer),
-          '${entry.prayer.label} prayer time',
-          'It is time for ${entry.prayer.label}. Take a peaceful moment for Salah.',
-          tz.TZDateTime.from(entry.start, tz.local),
-          _details(
-            sound: sound,
-            vibration: vibration,
-            prayer: entry.prayer,
-            fullScreen: false,
-          ),
-          androidScheduleMode: mode,
-          payload: payload,
-        );
+
+        // Fajr ends at sunrise; all other prayer windows end at
+        // the following prayer's start.
+        final prayerWindowEnd = entry.prayer == PrayerName.fajr
+            ? entry.sunrise
+            : nextPrayerStart;
+
+        final jamaat = entry.jamaat;
+        final validJamaat =
+            jamaat != null &&
+            prayerWindowEnd != null &&
+            jamaat.isAfter(entry.start) &&
+            jamaat.isBefore(prayerWindowEnd);
+
+        final payloadDate = dateKey(date);
+
+        // Stage 1: ordinary notification when the prayer time begins.
+        if (entry.start.isAfter(now.add(const Duration(seconds: 20)))) {
+          final body = validJamaat
+              ? 'Salah time has started. Jamaat is at ${_formatTime(jamaat)}.'
+              : 'It is time for ${entry.prayer.label}.';
+
+          await _plugin.zonedSchedule(
+            _notificationId(date, entry.prayer),
+            '${entry.prayer.label} time has started',
+            body,
+            tz.TZDateTime.from(entry.start, tz.local),
+            _details(
+              sound: sound,
+              vibration: vibration,
+              prayer: entry.prayer,
+              fullScreen: false,
+            ),
+            androidScheduleMode: mode,
+            payload: 'start|${entry.prayer.key}|$payloadDate',
+          );
+        }
+
+        // Stage 2: Jamaat alarm. Never invent a Jamaat time.
+        if (validJamaat &&
+            jamaat.isAfter(now.add(const Duration(seconds: 20)))) {
+          final jamaatId = _jamaatNotificationId(date, entry.prayer);
+
+          await _plugin.zonedSchedule(
+            jamaatId,
+            '${entry.prayer.label} Jamaat',
+            "Hayya 'alas-Salah. Hayya 'alal-Falah. It is time for Jamaat.",
+            tz.TZDateTime.from(jamaat, tz.local),
+            _details(
+              sound: sound,
+              vibration: vibration,
+              prayer: entry.prayer,
+              fullScreen: true,
+            ),
+            androidScheduleMode: mode,
+            payload: 'jamaat|${entry.prayer.key}|$payloadDate',
+          );
+
+          if (prayerFocus) {
+            await _scheduleFocusAlarm(jamaatId, jamaat);
+            await _scheduleFocusEnd(jamaatId, prayerWindowEnd);
+          }
+        }
       }
     }
   }
@@ -156,26 +290,47 @@ class PrayerNotificationService {
     required PrayerName prayer,
     required DateTime prayerDate,
     required DateTime remindAt,
+    required DateTime nextPrayerStart,
     required bool sound,
     required bool vibration,
+    required bool prayerFocus,
   }) async {
+    final id = _snoozeIdBase + PrayerName.values.indexOf(prayer);
+    final startId = _notificationId(prayerDate, prayer);
+    final jamaatId = _jamaatNotificationId(prayerDate, prayer);
+
+    await _plugin.cancel(startId);
+    await _cancelFocusAlarm(startId);
+    await _plugin.cancel(jamaatId);
+    await _cancelFocusAlarm(jamaatId);
+    await _plugin.cancel(id);
+    await _cancelFocusAlarm(id);
+
     final exact = await canScheduleExactAlarms();
     await _plugin.zonedSchedule(
-      _snoozeIdBase + PrayerName.values.indexOf(prayer),
+      id,
       '${prayer.label} prayer reminder',
-      'A gentle reminder to return to your Salah.',
+      'Your snoozed Jamaat reminder is due.',
       tz.TZDateTime.from(remindAt, tz.local),
       _details(
         sound: sound,
         vibration: vibration,
         prayer: prayer,
-        fullScreen: false,
+        fullScreen: true,
       ),
       androidScheduleMode: exact
           ? AndroidScheduleMode.exactAllowWhileIdle
           : AndroidScheduleMode.inexactAllowWhileIdle,
-      payload: '${prayer.key}|${dateKey(prayerDate)}',
+      payload: 'jamaat|${prayer.key}|${dateKey(prayerDate)}',
     );
+
+    if (prayerFocus) {
+      await _scheduleFocusAlarm(id, remindAt);
+      await _scheduleFocusEnd(id, nextPrayerStart);
+    }
+
+    // Release DND while snoozed. The native alarm reactivates it at remindAt.
+    await deactivatePrayerFocus();
   }
 
   Future<void> showTestNotification({
@@ -223,13 +378,25 @@ class PrayerNotificationService {
     );
   }
 
-  Future<void> cancelPrayerReminder(DateTime date, PrayerName prayer) =>
-      _plugin.cancel(_notificationId(date, prayer));
+  Future<void> cancelPrayerReminder(DateTime date, PrayerName prayer) async {
+    final startId = _notificationId(date, prayer);
+    final jamaatId = _jamaatNotificationId(date, prayer);
+    await _plugin.cancel(startId);
+    await _plugin.cancel(jamaatId);
+    await _cancelFocusAlarm(startId);
+    await _cancelFocusAlarm(jamaatId);
+  }
 
-  Future<void> cancelSnooze(PrayerName prayer) =>
-      _plugin.cancel(_snoozeIdBase + PrayerName.values.indexOf(prayer));
+  Future<void> cancelSnooze(PrayerName prayer) async {
+    final id = _snoozeIdBase + PrayerName.values.indexOf(prayer);
+    await _plugin.cancel(id);
+    await _cancelFocusAlarm(id);
+  }
 
-  Future<void> cancelAll() => _plugin.cancelAll();
+  Future<void> cancelAll() async {
+    await _plugin.cancelAll();
+    await cancelAllPrayerFocusAlarms();
+  }
 
   NotificationDetails _details({
     required bool sound,
@@ -264,5 +431,14 @@ class PrayerNotificationService {
   int _notificationId(DateTime date, PrayerName prayer) {
     final compact = date.year * 10000 + date.month * 100 + date.day;
     return compact * 10 + PrayerName.values.indexOf(prayer);
+  }
+
+  int _jamaatNotificationId(DateTime date, PrayerName prayer) =>
+      _notificationId(date, prayer) + 1000000000;
+
+  String _formatTime(DateTime value) {
+    final hour = value.hour.toString().padLeft(2, '0');
+    final minute = value.minute.toString().padLeft(2, '0');
+    return '$hour:$minute';
   }
 }

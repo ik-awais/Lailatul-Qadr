@@ -24,6 +24,8 @@ class PrayerAlertScreen extends StatefulWidget {
 class _PrayerAlertScreenState extends State<PrayerAlertScreen> {
   final _repository = PrayerRepository.instance;
   bool _loading = true;
+  bool _allowPop = false;
+  bool _decisionOpen = false;
   int? _snoozeMinutes;
   DateTime? _nextPrayer;
 
@@ -49,25 +51,68 @@ class _PrayerAlertScreenState extends State<PrayerAlertScreen> {
     });
   }
 
-  Future<void> _completePrayer() async {
-    await _repository.markCompleted(widget.prayer, widget.prayerDate);
-    await PrayerNotificationService.instance.cancelSnooze(widget.prayer);
-    if (await _repository.remindersEnabled) {
-      await PrayerNotificationService.instance.schedulePrayerReminders(
-        scheduleForDate: _repository.scheduleFor,
-        isPrayerCompleted: _repository.isPrayerCompleted,
-        sound: await _repository.soundEnabled,
-        vibration: await _repository.vibrationEnabled,
-      );
+  Future<void> _dismissAndAsk() async {
+    if (_decisionOpen || _allowPop || !mounted) return;
+    _decisionOpen = true;
+
+    final offered = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Did you offer ${widget.prayer.label}?'),
+        content: const Text('Choose the answer that reflects what happened.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('I have not offered it'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('I have offered it'),
+          ),
+        ],
+      ),
+    );
+
+    _decisionOpen = false;
+    if (offered != null) await _handlePrayerOutcome(offered);
+  }
+
+  Future<void> _handlePrayerOutcome(bool offered) async {
+    final notifications = PrayerNotificationService.instance;
+
+    await notifications.cancelPrayerReminder(widget.prayerDate, widget.prayer);
+    await notifications.cancelSnooze(widget.prayer);
+    await notifications.deactivatePrayerFocus();
+
+    if (offered) {
+      await _repository.markCompleted(widget.prayer, widget.prayerDate);
+
+      if (await _repository.remindersEnabled) {
+        await notifications.schedulePrayerReminders(
+          scheduleForDate: _repository.scheduleFor,
+          isPrayerCompleted: _repository.isPrayerCompleted,
+          sound: await _repository.soundEnabled,
+          vibration: await _repository.vibrationEnabled,
+          prayerFocus: await _repository.prayerFocusEnabled,
+        );
+      }
     }
-    final reflection = await _repository.nextReflection();
+
+    final reflection = offered
+        ? IslamicReflection.prayerOffered
+        : IslamicReflection.prayerNotOffered;
+
     if (!mounted) return;
     await _showReflection(
       reflection,
-      title: 'Alhamdulillah',
-      subtitle: '${widget.prayer.label} marked as completed.',
+      title: offered ? 'Alhamdulillah' : 'A reminder to return to Salah',
+      subtitle: offered ? '${widget.prayer.label} marked as completed.' : 'Your prayer has not been marked as completed. There is still an opportunity to return to Allah.',
     );
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) {
+      setState(() => _allowPop = true);
+      Navigator.of(context).pop();
+    }
   }
 
   Future<void> _snooze() async {
@@ -94,8 +139,10 @@ class _PrayerAlertScreenState extends State<PrayerAlertScreen> {
       prayer: widget.prayer,
       prayerDate: widget.prayerDate,
       remindAt: remindAt,
+      nextPrayerStart: nextPrayer,
       sound: await _repository.soundEnabled,
       vibration: await _repository.vibrationEnabled,
+      prayerFocus: await _repository.prayerFocusEnabled,
     );
     final reflection = await _repository.nextReflection();
     if (!mounted) return;
@@ -178,7 +225,10 @@ class _PrayerAlertScreenState extends State<PrayerAlertScreen> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: true,
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _dismissAndAsk();
+      },
       child: Scaffold(
         backgroundColor: AppColors.background,
         body: SafeArea(
@@ -204,7 +254,7 @@ class _PrayerAlertScreenState extends State<PrayerAlertScreen> {
                     ),
                     const Spacer(),
                     IconButton(
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: _dismissAndAsk,
                       icon: const Icon(
                         Icons.close_rounded,
                         color: AppColors.muted,
@@ -277,7 +327,7 @@ class _PrayerAlertScreenState extends State<PrayerAlertScreen> {
                   width: double.infinity,
                   height: 54,
                   child: FilledButton.icon(
-                    onPressed: _loading ? null : _completePrayer,
+                    onPressed: _loading ? null : _dismissAndAsk,
                     style: FilledButton.styleFrom(
                       backgroundColor: AppColors.mint,
                       foregroundColor: AppColors.background,
@@ -285,9 +335,9 @@ class _PrayerAlertScreenState extends State<PrayerAlertScreen> {
                         borderRadius: BorderRadius.circular(17),
                       ),
                     ),
-                    icon: const Icon(Icons.check_circle_outline_rounded),
+                    icon: const Icon(Icons.close_rounded),
                     label: const Text(
-                      'I have offered this prayer',
+                      'Dismiss reminder',
                       style: TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ),

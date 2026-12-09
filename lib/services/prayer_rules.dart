@@ -47,16 +47,32 @@ abstract final class PrayerRules {
     return null;
   }
 
-  static DateTime nextPrayerStart({
+  static DateTime? nextPrayerStart({
     required PrayerName current,
     required List<PrayerScheduleEntry> today,
     required List<PrayerScheduleEntry> tomorrow,
   }) {
-    final index = PrayerName.values.indexOf(current);
-    if (index < PrayerName.values.length - 1) {
-      return today[index + 1].start;
+    if (current == PrayerName.fajr) {
+      for (final entry in today) {
+        if (entry.prayer == PrayerName.fajr) return entry.sunrise;
+      }
+      return null;
     }
-    return tomorrow.first.start;
+
+    final index = PrayerName.values.indexOf(current);
+    if (index < 0) return null;
+
+    if (index < PrayerName.values.length - 1) {
+      return today
+          .where((entry) => entry.prayer == PrayerName.values[index + 1])
+          .firstOrNull
+          ?.start;
+    }
+
+    return tomorrow
+        .where((entry) => entry.prayer == PrayerName.fajr)
+        .firstOrNull
+        ?.start;
   }
 
   static PrayerDisplayState? resolveDisplayState({

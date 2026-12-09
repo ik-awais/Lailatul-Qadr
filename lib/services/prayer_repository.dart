@@ -46,6 +46,12 @@ class PrayerRepository {
   Future<bool> get vibrationEnabled async =>
       (await _getSetting('reminder_vibration')) != 'false';
 
+  Future<bool> get prayerFocusEnabled async =>
+      (await _getSetting('prayer_focus_enabled')) == 'true';
+
+  Future<void> savePrayerFocusEnabled(bool enabled) =>
+      _setSetting('prayer_focus_enabled', enabled.toString());
+
   Future<void> saveReminderPreferences({
     required bool enabled,
     required bool sound,

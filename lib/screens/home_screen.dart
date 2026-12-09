@@ -104,6 +104,7 @@ class HomeScreenState extends State<HomeScreen> {
     } else {
       await _repository.markCompleted(prayer, date);
       await PrayerNotificationService.instance.cancelSnooze(prayer);
+      await PrayerNotificationService.instance.deactivatePrayerFocus();
     }
 
     if (await _repository.remindersEnabled) {
@@ -112,6 +113,7 @@ class HomeScreenState extends State<HomeScreen> {
         isPrayerCompleted: _repository.isPrayerCompleted,
         sound: await _repository.soundEnabled,
         vibration: await _repository.vibrationEnabled,
+        prayerFocus: await _repository.prayerFocusEnabled,
       );
     }
 

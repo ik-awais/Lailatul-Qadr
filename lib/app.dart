@@ -37,6 +37,7 @@ class _LailaturQadrAppState extends State<LailaturQadrApp> {
       isPrayerCompleted: repository.isPrayerCompleted,
       sound: await repository.soundEnabled,
       vibration: await repository.vibrationEnabled,
+      prayerFocus: await repository.prayerFocusEnabled,
     );
   }
 

@@ -7,9 +7,23 @@ final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
 void openPrayerAlert(String payload) {
   final parts = payload.split('|');
-  if (parts.length < 2) return;
-  final prayerKey = parts[0];
-  final date = DateTime.tryParse(parts[1]);
+
+  String prayerKey;
+  String dateText;
+
+  if (parts.length == 3 && parts[0] == 'jamaat') {
+    prayerKey = parts[1];
+    dateText = parts[2];
+  } else if (parts.length == 2) {
+    // Backward compatibility with older scheduled notifications.
+    prayerKey = parts[0];
+    dateText = parts[1];
+  } else {
+    // Ordinary Salah-start notifications do not open the alarm screen.
+    return;
+  }
+
+  final date = DateTime.tryParse(dateText);
   if (date == null) return;
 
   WidgetsBinding.instance.addPostFrameCallback((_) {

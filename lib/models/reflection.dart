@@ -11,6 +11,20 @@ class IslamicReflection {
   final String reference;
   final String kind;
 
+  static const prayerOffered = IslamicReflection(
+    id: 'prayer_offered_bukhari_527',
+    text: 'The most beloved deed to Allah is prayer performed at its appointed time.',
+    reference: 'Sahih al-Bukhari 527 · translated meaning',
+    kind: 'SUNNAH',
+  );
+
+  static const prayerNotOffered = IslamicReflection(
+    id: 'prayer_not_offered_quran_19_59_60',
+    text: 'The Qur’an warns of later generations who neglected prayer and followed their desires. It then gives hope to those who repent, believe, and do righteous deeds.',
+    reference: 'Qur’an 19:59–60 · Saheeh International (meaning)',
+    kind: 'QUR’AN · WARNING AND REPENTANCE',
+  );
+
   static const values = <IslamicReflection>[
     IslamicReflection(
       id: 'quran_4_103',
